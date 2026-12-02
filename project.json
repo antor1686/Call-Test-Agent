@@ -1,0 +1,20 @@
+{
+  "id": "20-work/call-test-agent",
+  "name": "Call Test Agent",
+  "area": "20-work",
+  "space": "work",
+  "type": "extension",
+  "lifecycle": "active",
+  "summary": "Chrome extension that automates the paired call-test loop.",
+  "owner": "Sir",
+  "repo": "github.com/antor1686/Call-Test-Agent",
+  "runs_on": [
+    "browser"
+  ],
+  "hq_depth": "watched",
+  "alerts": "slack",
+  "handoff": "HANDOFF.md",
+  "skills": [],
+  "plugins": [],
+  "created": "2026-11-23"
+}

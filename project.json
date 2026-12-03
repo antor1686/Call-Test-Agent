@@ -12,6 +12,7 @@
     "browser"
   ],
   "hq_depth": "watched",
+  "hq": {"adapter": "github", "route": "/timeline"},
   "alerts": "slack",
   "handoff": "HANDOFF.md",
   "skills": [],

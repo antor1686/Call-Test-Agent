@@ -1,2 +1,13 @@
 updater/com.calltestagent.updater.json
 *.zip
+
+# secrets never go in this PUBLIC repo
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+.secrets/
+credentials*

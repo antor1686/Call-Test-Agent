@@ -2,6 +2,7 @@
 #   powershell -ExecutionPolicy Bypass -c "iwr -useb https://raw.githubusercontent.com/antor1686/Call-Test-Agent/main/setup.ps1 | iex"
 # - Already loaded in Chrome/Edge? It finds that folder and just turns on one-click updates.
 # - Not installed? It downloads the extension, walks you through "Load unpacked", then turns on updates.
+param([switch]$ChromeOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $Repo = 'antor1686/Call-Test-Agent'
@@ -33,6 +34,10 @@ function Find-Installs {
 }
 
 $installs = Find-Installs
+if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'manifest.json'))) {
+  $installs = @($installs | Where-Object { $_.path -ieq $PSScriptRoot })
+  if (-not $installs) { throw 'Load this folder in Chrome first, then run setup.ps1 again.' }
+}
 if ($installs) {
   $Dir = $installs[0].path
   Write-Host "Found Call Test Agent in $Dir"
@@ -72,8 +77,9 @@ $hostManifest = Join-Path $Dir "updater\$HostName.json"
   path = (Join-Path $Dir 'updater\host.bat')
   type = 'stdio'
   allowed_origins = @($ids | ForEach-Object { "chrome-extension://$_/" })
-} | ConvertTo-Json | Set-Content $hostManifest -Encoding ASCII
+} | ConvertTo-Json | ForEach-Object { [IO.File]::WriteAllText($hostManifest, $_, (New-Object Text.UTF8Encoding $false)) }
 foreach ($browser in 'Google\Chrome', 'Microsoft\Edge') {
+  if ($ChromeOnly -and $browser -ne 'Google\Chrome') { continue }
   $key = "HKCU:\Software\$browser\NativeMessagingHosts\$HostName"
   New-Item $key -Force | Out-Null
   Set-Item $key -Value $hostManifest

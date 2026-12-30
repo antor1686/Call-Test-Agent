@@ -128,51 +128,36 @@ $('scan').onclick = async () => {
   }
 };
 
-// ---------- updates ----------
-const REPO_MANIFEST = 'https://raw.githubusercontent.com/antor1686/Call-Test-Agent/main/manifest.json';
-const newer = (a, b) => { // is version a newer than b?
-  const x = a.split('.').map(Number), y = b.split('.').map(Number);
-  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-  return false;
-};
-const current = chrome.runtime.getManifest().version;
-document.querySelector('h1').textContent = 'Call Test Agent v' + current;
-
-// One-time setup of the updater helper: copy a command the user pastes into Win+R.
-const SETUP_CMD = 'powershell -ExecutionPolicy Bypass -c "iwr -useb https://raw.githubusercontent.com/antor1686/Call-Test-Agent/main/setup.ps1 | iex"';
-const showSetup = () => { $('setupBox').hidden = false; };
-$('copySetup').onclick = async () => {
-  await navigator.clipboard.writeText(SETUP_CMD);
-  $('setupHint').innerHTML = '<b>Copied.</b> Press <b>Win + R</b>, then <b>Ctrl + V</b>, then <b>Enter</b>. Reopen this popup when the window says "All set".';
-};
-// any reply (even "unknown command") means the helper is installed
-chrome.runtime.sendNativeMessage('com.calltestagent.updater', { cmd: 'ping' }).catch(showSetup);
-$('ver').textContent = current;
+document.querySelector('h1').textContent = 'Call Test Agent v' + chrome.runtime.getManifest().version;
+$('ver').textContent = chrome.runtime.getManifest().version;
 $('extId').textContent = chrome.runtime.id;
 $('copyId').onclick = e => { e.preventDefault(); navigator.clipboard.writeText(chrome.runtime.id); $('copyId').textContent = 'copied'; };
 
-const getLatest = async () => (await (await fetch(REPO_MANIFEST + '?t=' + Date.now(), { cache: 'no-store' })).json()).version;
-getLatest().then(latest => {
-  if (newer(latest, current)) {
-    $('update').textContent = `Update now to ${latest}`;
-    $('update').classList.add('autobtn');
-    $('updMsg').textContent = 'A new version is available.';
-  }
-}).catch(() => {});
-
-$('update').onclick = async () => {
-  const msg = t => { $('updMsg').textContent = t; };
+// Update controls. Checking never installs code.
+let offeredVersion = null;
+async function updateControls(install = false) {
+  const check = $('checkUpdate'), apply = $('update'), msg = $('updMsg');
+  check.disabled = apply.disabled = true;
+  msg.textContent = install ? 'Installing v' + offeredVersion + '...' : 'Checking GitHub...';
   try {
-    msg('Checking…');
-    const latest = await getLatest();
-    if (!newer(latest, current)) return msg(`You have the latest version (${current}).`);
-    msg(`Updating ${current} → ${latest}…`);
-    const r = await chrome.runtime.sendNativeMessage('com.calltestagent.updater', { cmd: 'update' });
-    if (!r || !r.ok) return msg('Update failed: ' + ((r && r.error) || 'no reply'));
-    msg(`Updated to ${r.version}. Reloading…`);
-    setTimeout(() => chrome.runtime.reload(), 600);
+    const result = await chrome.runtime.sendMessage({ type: 'extension-update', version: install ? offeredVersion : null });
+    if (!result?.ok) throw new Error(result?.error || 'No response from the updater.');
+    if (result.installed) {
+      msg.textContent = 'Updated to v' + result.version + '. Refresh the work tab when idle.';
+      return;
+    }
+    offeredVersion = result.available ? result.version : null;
+    apply.disabled = !offeredVersion || !result.ready;
+    msg.textContent = offeredVersion ? 'Version ' + offeredVersion + ' is available. Update between calls.' :
+      'Up to date. GitHub version ' + result.version + '.';
+    if (!result.ready) msg.textContent += ' For direct updates, run setup.ps1 in the extension folder once.';
   } catch (e) {
-    if (/native messaging host not found/i.test(e.message)) { showSetup(); msg('One-click updates are not turned on yet - use the button below once.'); }
-    else msg('Update failed: ' + e.message);
+    msg.textContent = 'Update error: ' + e.message;
+    offeredVersion = null;
+  } finally {
+    check.disabled = false;
   }
-};
+}
+$('checkUpdate').onclick = () => updateControls();
+$('update').onclick = () => updateControls(true);
+updateControls();

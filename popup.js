@@ -71,7 +71,26 @@ $('shortcuts').onclick = e => { e.preventDefault(); chrome.tabs.create({ url: 'c
 
 $('noStepSeconds').onchange = () => chrome.storage.sync.set({ noStepSeconds: $('noStepSeconds').value });
 chrome.storage.sync.get({ kmTopic: '' }).then(c => { $('kmTopic').value = c.kmTopic; });
-$('kmTopic').onchange = () => chrome.storage.sync.set({ kmTopic: $('kmTopic').value.trim() });
+$('kmTopic').onchange = async () => {
+  await chrome.storage.sync.set({ kmTopic: $('kmTopic').value.trim() });
+  refreshCast();
+};
+async function refreshCast() {
+  const tab = await activeTab();
+  const { kmTopic } = await chrome.storage.sync.get({ kmTopic: '' });
+  const state = await chrome.runtime.sendMessage({ type: 'cast-status', tabId: tab.id, topic: kmTopic });
+  const wait = Math.ceil((state.until - Date.now()) / 1000);
+  const note = !kmTopic ? 'Broadcast off. Enter the agent topic.' :
+    wait > 0 ? 'Rate limited (HTTP 429). Retry in ' + wait + 's.' : state.report || 'Waiting for the next update…';
+  $('castState').textContent = (state.item || 'No customer item detected. Open one customer task and refresh its tab.') + '\n' + note;
+  $('copyItem').disabled = !state.item;
+  $('copyItem').onclick = async () => {
+    try { await navigator.clipboard.writeText(state.item); $('copyItem').textContent = 'Copied'; }
+    catch { $('copyItem').textContent = 'Select the item above to copy'; }
+  };
+}
+refreshCast();
+setInterval(refreshCast, 3000);
 
 $('save').onclick = async () => {
   await chrome.storage.sync.set(readCfg());
@@ -117,6 +136,7 @@ const newer = (a, b) => { // is version a newer than b?
   return false;
 };
 const current = chrome.runtime.getManifest().version;
+document.querySelector('h1').textContent = 'Call Test Agent v' + current;
 
 // One-time setup of the updater helper: copy a command the user pastes into Win+R.
 const SETUP_CMD = 'powershell -ExecutionPolicy Bypass -c "iwr -useb https://raw.githubusercontent.com/antor1686/Call-Test-Agent/main/setup.ps1 | iex"';

@@ -26,7 +26,7 @@ Already have the extension? Open its popup and click **Turn on one-click updates
 
 ## Optional Key Mapper link
 
-The Key Mapper topic is off when empty. With a shared random topic configured, the read-only item detector sends heartbeats to the extension background worker. Successful broadcasts are renewed once a minute; HTTP failures retry on the next three-second heartbeat, and changing the topic republishes the current item. Only the item name/company and a timestamp are sent, never call audio. Anyone knowing the topic can read it; do not reuse a public topic.
+The Key Mapper topic is off when empty. Successful broadcasts renew once a minute. After HTTP 429, publishing pauses for at least one minute, then two minutes on repeated limits, plus a small random delay. Longer Retry-After instructions take precedence. The next eligible three-second heartbeat retries with the current item. Only the item name/company and a timestamp are sent, never call audio. Anyone knowing the topic can read it. Use a random private topic.
 
 The matching Key Mapper 2.0.1 accepts only broadcasts received by ntfy within two minutes, based on the server timestamp. Closing the caller page therefore expires its current-item broadcast. This integration remains a proposed upstream change until the maintainer merges PR #1.
 

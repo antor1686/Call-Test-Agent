@@ -383,28 +383,67 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // The agent's Key Mapper extension reads this topic and switches to the same item when idle.
 // Only the item name is sent, to https://ntfy.sh/<kmTopic>. Empty topic = off.
 const lastCast = new Map(); // tabId -> last successful { topic, item, at }
+const observed = new Map();
+const delivery = new Map();
 const castPending = new Set();
 const CAST_REFRESH_MS = 60000;
-chrome.tabs.onRemoved.addListener(tabId => { lastCast.delete(tabId); });
-chrome.runtime.onMessage.addListener((msg, sender) => {
+let castLimit;
+chrome.tabs.onRemoved.addListener(tabId => {
+  lastCast.delete(tabId); observed.delete(tabId); delivery.delete(tabId);
+});
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg.type === 'cast-status' && !sender.tab) {
+    const seen = observed.get(msg.tabId);
+    const live = seen && Date.now() - seen.at < 15000;
+    const result = delivery.get(msg.tabId);
+    respond({ item: live ? seen.item : null,
+      report: live && result?.item === seen.item && result.topic === msg.topic ? result.note : '',
+      until: castLimit?.until || 0 });
+    return;
+  }
   if (msg.type !== 'itemcast' || !sender.tab ||
+      /_agent_[a-z]+\d+$/i.test(msg.item) ||
       typeof msg.item !== 'string' || !/^[a-z0-9]+(?:_[a-z0-9]+)*__[a-z0-9_]+$/i.test(msg.item)) return;
   const tabId = sender.tab.id;
-  if (castPending.has(tabId)) return;
+  const rank = (msg.editor ? 2 : 0) + (sender.frameId ? 0 : 1);
+  const seen = observed.get(tabId);
+  if (seen && seen.rank > rank && Date.now() - seen.at < 15000) return;
+  observed.set(tabId, { item: msg.item, rank, at: Date.now() });
+  if (castPending.has(tabId) || Date.now() < castLimit?.until) return;
   castPending.add(tabId);
+  let topic;
+  const report = note => delivery.set(tabId, { topic, item: msg.item, note });
   (async () => {
     const { kmTopic } = await chrome.storage.sync.get({ kmTopic: '' });
+    topic = kmTopic;
     if (!kmTopic) return;
+    if (castLimit === undefined) castLimit = (await chrome.storage.session.get('castLimit')).castLimit || null;
+    if (Date.now() < castLimit?.until) return;
     const previous = lastCast.get(tabId);
     if (previous && previous.topic === kmTopic && previous.item === msg.item &&
         Date.now() - previous.at < CAST_REFRESH_MS) return;
+    report('Sending…');
     const response = await fetch('https://ntfy.sh/' + encodeURIComponent(kmTopic), {
       method: 'POST',
       body: JSON.stringify({ v: 1, item: msg.item, company: msg.item.split('__')[0], t: Date.now() }),
       signal: AbortSignal.timeout(10000)
     });
-    if (!response.ok) throw new Error('Item broadcast HTTP ' + response.status);
+    if (response.status === 429) {
+      report('Rate limited (HTTP 429)');
+      const retry = response.headers?.get('Retry-After');
+      const wait = Number.isFinite(Number(retry)) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+      const delay = Math.min(120000, (castLimit?.delay || 30000) * 2);
+      castLimit = { delay, until: Date.now() + Math.max(delay, wait || 0) + Math.floor(Math.random() * 5000) };
+      await chrome.storage.session.set({ castLimit });
+      return;
+    }
+    if (!response.ok) return report('Relay rejected update (HTTP ' + response.status + ')');
+    if (castLimit && Date.now() >= castLimit.until) {
+      castLimit = null;
+      await chrome.storage.session.remove('castLimit');
+    }
     lastCast.set(tabId, { topic: kmTopic, item: msg.item, at: Date.now() });
-  })().catch(() => { /* Next content heartbeat retries; never log the private topic. */ })
+    report('Relay accepted at ' + new Date(Date.now()).toLocaleTimeString());
+  })().catch(() => report('Delivery failed. Check the connection to ntfy.sh.'))
     .finally(() => castPending.delete(tabId));
 });

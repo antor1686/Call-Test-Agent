@@ -36,12 +36,12 @@
   <div class="learned" id="castState" style="white-space:pre-line;overflow-wrap:anywhere"></div>
   <div class="row"><button id="copyItem" disabled>Copy customer item</button></div>
 
-  <div class="row"><button id="update">Check for updates</button></div>
-  <div id="updMsg" class="learned"></div>
-  <div id="setupBox" hidden>
-    <div class="row"><button id="copySetup" class="autobtn">Turn on one-click updates (one time)</button></div>
-    <small id="setupHint">Copies a command. Then press <b>Win + R</b>, <b>Ctrl + V</b>, <b>Enter</b>.</small>
+  <div class="row">
+    <button id="checkUpdate">Check for updates</button>
+    <button id="update" disabled>Update now</button>
   </div>
+  <div id="updMsg" role="status" style="margin:6px 0;font-size:12px;overflow-wrap:anywhere"></div>
+
   <div class="muted">Version <span id="ver"></span></div>
 
   <details>

@@ -307,15 +307,52 @@ async function tick() {
 }
 
 // ---------------- update notice ----------------
+const HOST = 'com.calltestagent.updater';
 const REPO_MANIFEST = 'https://raw.githubusercontent.com/antor1686/Call-Test-Agent/main/manifest.json';
 const newer = (a, b) => { // is version a newer than b?
   const x = a.split('.').map(Number), y = b.split('.').map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
   return false;
 };
+
+// The worker finishes an accepted installation even if the popup closes.
+let installing = false;
+async function githubVersion() {
+  const response = await fetch(REPO_MANIFEST + '?t=' + Date.now(), {
+    cache: 'no-store', signal: AbortSignal.timeout(12000)
+  });
+  if (!response.ok) throw new Error('GitHub HTTP ' + response.status);
+  const remote = await response.json();
+  if (remote.name !== chrome.runtime.getManifest().name || !/^\d+(\.\d+){0,3}$/.test(remote.version))
+    throw new Error('Unexpected extension manifest.');
+  return remote.version;
+}
+async function directUpdate(version) {
+  const current = chrome.runtime.getManifest().version;
+  const latest = await githubVersion();
+  const available = newer(latest, current);
+  const helper = await chrome.runtime.sendNativeMessage(HOST, { cmd: 'ping' }).catch(() => null);
+  const ready = helper?.protocol === 2 && helper.version === current;
+  if (!version || !available) return { ok: true, version: latest, available, ready };
+  if (version !== latest) throw new Error('Version changed. Check again.');
+  if (!ready) throw new Error('Run setup.ps1 from this extension folder, then reload the extension.');
+  if (auto.on) throw new Error('Stop auto mode before updating.');
+  if (installing) throw new Error('An update is already running.');
+  installing = true;
+  try {
+    const result = await chrome.runtime.sendNativeMessage(HOST, { cmd: 'update', version, current });
+    if (!result?.ok || result.version !== latest) throw new Error(result?.error || 'Update did not finish.');
+    setTimeout(() => chrome.runtime.reload(), 900);
+    return { ok: true, installed: true, version: latest };
+  } catch (error) {
+    installing = false;
+    throw error;
+  }
+}
+
 async function checkForUpdate() {
   try {
-    const latest = (await (await fetch(REPO_MANIFEST + '?t=' + Date.now(), { cache: 'no-store' })).json()).version;
+    const latest = await githubVersion();
     if (newer(latest, chrome.runtime.getManifest().version) && !auto.on) {
       chrome.action.setBadgeText({ text: 'NEW' });
       chrome.action.setBadgeBackgroundColor({ color: '#1a7f37' });
@@ -348,6 +385,10 @@ async function armNext() {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'extension-update' && !sender.tab && sender.url === chrome.runtime.getURL('popup.html')) {
+    directUpdate(msg.version).then(sendResponse, error => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
   if (msg.type === 'auto-status') {
     sendResponse({ on: auto.on, phase: auto.phase });
     return;

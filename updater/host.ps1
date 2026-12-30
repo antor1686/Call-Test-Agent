@@ -46,8 +46,14 @@ try {
     [IO.File]::WriteAllText((Join-Path $extDir 'mappings.json'), $json, (New-Object Text.UTF8Encoding $false))
     Send-Message @{ ok = $true }; exit
   }
-  if (-not $msg -or $msg.cmd -ne 'update') { Send-Message @{ ok = $false; error = 'unknown command' }; exit }
-
+  if (-not $msg -or $msg.cmd -notin @('ping','update')) { Send-Message @{ ok = $false; error = 'unknown command' }; exit }
+  $local = Get-Content (Join-Path $extDir 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($msg.cmd -eq 'ping') {
+    Send-Message @{ ok = $true; protocol = 2; version = $local.version }; exit
+  }
+  if ($msg.current -ne $local.version -or [version]$msg.version -le [version]$local.version) {
+    throw 'Installed version changed or requested version is not newer.'
+  }
   $tmp = Join-Path $env:TEMP ('cta-update-' + [guid]::NewGuid())
   New-Item -ItemType Directory $tmp | Out-Null
   $zip = Join-Path $tmp 'src.zip'
@@ -57,10 +63,33 @@ try {
   $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
   if (-not (Test-Path (Join-Path $src.FullName 'manifest.json'))) { throw 'download has no manifest.json' }
 
-  Copy-Item (Join-Path $src.FullName '*') $extDir -Recurse -Force
-  $version = (Get-Content (Join-Path $extDir 'manifest.json') -Raw | ConvertFrom-Json).version
-  Remove-Item $tmp -Recurse -Force
-  Send-Message @{ ok = $true; version = $version }
+  $candidate = Get-Content (Join-Path $src.FullName 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  if ($candidate.name -ne $local.name -or $candidate.version -ne $msg.version -or $candidate.manifest_version -ne 3) {
+    throw 'Downloaded version does not match the checked release.'
+  }
+  # Keep the helper, Windows registration and repository files intact.
+  $files = @('background.js','popup.js','popup.html','itemcast.js','lib.js','mappings.json','manifest.json')
+  $backup = Join-Path $tmp 'backup'
+  New-Item -ItemType Directory -Path $backup | Out-Null
+  foreach ($file in $files) {
+    if (-not (Test-Path -LiteralPath (Join-Path $src.FullName $file) -PathType Leaf)) { throw "Missing $file" }
+    Copy-Item -LiteralPath (Join-Path $extDir $file) -Destination $backup
+  }
+  try {
+    foreach ($file in $files) {
+      Copy-Item -LiteralPath (Join-Path $src.FullName $file) -Destination $extDir -Force
+    }
+  } catch {
+    foreach ($file in $files) {
+      Copy-Item -LiteralPath (Join-Path $backup $file) -Destination $extDir -Force
+    }
+    throw
+  }
+  Send-Message @{ ok = $true; version = $candidate.version }
 } catch {
   Send-Message @{ ok = $false; error = $_.Exception.Message }
+} finally {
+  if ($tmp -and (Split-Path $tmp -Parent) -eq $env:TEMP -and (Split-Path $tmp -Leaf) -match '^(km|cta)-update-[a-f0-9-]{36}$') {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
